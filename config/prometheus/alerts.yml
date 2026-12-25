@@ -1,0 +1,92 @@
+groups:
+  - name: fleetops
+    rules:
+      - alert: SiteDown
+        expr: min(probe_success{job="site"}) == 0
+        for: 1m
+        labels: { severity: critical }
+        annotations:
+          summary: FleetOps does not answer
+          action: Look at "make status", then the odoo and caddy logs.
+
+      - alert: DatabaseDown
+        expr: pg_up == 0 or absent(pg_up)
+        for: 1m
+        labels: { severity: critical }
+        annotations:
+          summary: PostgreSQL cannot be reached
+          action: Look at the db container logs and the free disk space.
+
+      - alert: HighErrorRate
+        expr: |
+          sum(rate(caddy_http_request_duration_seconds_count{server=~"public_.*", handler="reverse_proxy", code=~"5.."}[5m]))
+            / sum(rate(caddy_http_request_duration_seconds_count{server=~"public_.*", handler="reverse_proxy"}[5m])) > 0.05
+          and sum(increase(caddy_http_request_duration_seconds_count{server=~"public_.*", handler="reverse_proxy", code=~"5.."}[5m])) > 5
+        for: 2m
+        labels: { severity: critical }
+        annotations:
+          summary: '{{ $value | humanizePercentage }} of requests fail with a server error'
+          action: Look at the odoo logs. If a release just went out, roll it back.
+
+      - alert: SiteSlow
+        expr: avg_over_time(probe_duration_seconds{job="site", page="login"}[10m]) > 3
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: The login page takes {{ $value | humanizeDuration }} to load
+
+      - alert: DiskNearlyFull
+        expr: |
+          min by (device) (
+            node_filesystem_avail_bytes{job="host", fstype=~"ext4|xfs|btrfs|zfs"}
+              / node_filesystem_size_bytes{job="host", fstype=~"ext4|xfs|btrfs|zfs"}
+          ) < 0.15
+        for: 5m
+        labels: { severity: critical }
+        annotations:
+          summary: Only {{ $value | humanizePercentage }} of the server disk is free
+          action: Remove old backups or images, or make the disk bigger.
+
+      - alert: MemoryLow
+        expr: node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes < 0.10
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: Only {{ $value | humanizePercentage }} of the server memory is free
+
+      - alert: BackupTooOld
+        expr: time() - fleetops_backup_last_success_timestamp_seconds > 26 * 3600
+        for: 5m
+        labels: { severity: critical }
+        annotations:
+          summary: The last good backup is {{ $value | humanizeDuration }} old
+          action: Run ./scripts/backup.sh by hand and read its output.
+
+      - alert: BackupMissing
+        expr: absent(fleetops_backup_last_success_timestamp_seconds)
+        for: 1h
+        labels: { severity: critical }
+        annotations:
+          summary: No backup has ever finished on this server
+          action: Run ./scripts/backup.sh and set up the daily timer.
+
+      - alert: RestoreNotTested
+        expr: time() - fleetops_restore_drill_last_success_timestamp_seconds > 35 * 86400
+        labels: { severity: warning }
+        annotations:
+          summary: No backup was test-restored for {{ $value | humanizeDuration }}
+          action: Run ./scripts/restore-drill.sh.
+
+      - alert: DatabaseConnectionsHigh
+        expr: sum(pg_stat_activity_count) / max(pg_settings_max_connections) > 0.8
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: '{{ $value | humanizePercentage }} of database connections are in use'
+
+      - alert: MonitoringTargetDown
+        expr: up == 0
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: Prometheus cannot read "{{ $labels.job }}"

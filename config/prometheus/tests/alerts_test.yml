@@ -1,0 +1,89 @@
+# Unit tests for the alert rules: made-up numbers go in, and we check which
+# alerts fire. Run with ./scripts/lint.sh.
+rule_files:
+  - ../alerts.yml
+evaluation_interval: 15s
+
+tests:
+  - name: everything fine, nothing fires
+    interval: 1m
+    input_series:
+      - series: 'probe_success{job="site", page="login"}'
+        values: '1x120'
+      - series: 'pg_up{job="postgres"}'
+        values: '1x120'
+      - series: 'fleetops_backup_last_success_timestamp_seconds{job="host"}'
+        values: '0x120'
+      - series: 'caddy_http_request_duration_seconds_count{server="public_http", handler="reverse_proxy", code="200"}'
+        values: '0+60x120'
+      - series: 'node_filesystem_avail_bytes{job="host", device="sda", fstype="ext4", mountpoint="/"}'
+        values: '50x120'
+      - series: 'node_filesystem_size_bytes{job="host", device="sda", fstype="ext4", mountpoint="/"}'
+        values: '100x120'
+    alert_rule_test:
+      - { eval_time: 100m, alertname: SiteDown, exp_alerts: [] }
+      - { eval_time: 100m, alertname: DatabaseDown, exp_alerts: [] }
+      - { eval_time: 100m, alertname: HighErrorRate, exp_alerts: [] }
+      - { eval_time: 100m, alertname: DiskNearlyFull, exp_alerts: [] }
+      - { eval_time: 100m, alertname: BackupTooOld, exp_alerts: [] }
+      - { eval_time: 100m, alertname: BackupMissing, exp_alerts: [] }
+
+  - name: one page down for more than a minute
+    interval: 15s
+    input_series:
+      - series: 'probe_success{job="site", page="login"}'
+        values: '1x4 0x20'
+      - series: 'probe_success{job="site", page="health"}'
+        values: '1x24'
+    promql_expr_test:
+      - expr: ALERTS{alertname="SiteDown", alertstate="firing"}
+        eval_time: 1m30s
+        exp_samples: []
+      - expr: count(ALERTS{alertname="SiteDown", alertstate="firing"})
+        eval_time: 4m
+        exp_samples: [{ labels: '{}', value: 1 }]
+
+  - name: the database stops, or its exporter disappears
+    interval: 15s
+    input_series:
+      - series: 'pg_up{job="postgres"}'
+        values: '1x4 0x8 _x60'
+    promql_expr_test:
+      - expr: count(ALERTS{alertname="DatabaseDown", alertstate="firing"})
+        eval_time: 3m
+        exp_samples: [{ labels: '{}', value: 1 }]
+      - expr: count(ALERTS{alertname="DatabaseDown", alertstate="firing"})
+        eval_time: 15m
+        exp_samples: [{ labels: '{}', value: 1 }]
+
+  - name: one request in ten fails
+    interval: 15s
+    input_series:
+      - series: 'caddy_http_request_duration_seconds_count{server="public_http", handler="reverse_proxy", code="200"}'
+        values: '0+9x60'
+      - series: 'caddy_http_request_duration_seconds_count{server="public_http", handler="reverse_proxy", code="502"}'
+        values: '0+1x60'
+    promql_expr_test:
+      - expr: count(ALERTS{alertname="HighErrorRate", alertstate="firing"})
+        eval_time: 12m
+        exp_samples: [{ labels: '{}', value: 1 }]
+
+  - name: errors in our own health checks do not count as visitor errors
+    interval: 15s
+    input_series:
+      - series: 'caddy_http_request_duration_seconds_count{server="internal", handler="reverse_proxy", code="502"}'
+        values: '0+10x60'
+    alert_rule_test:
+      - { eval_time: 12m, alertname: HighErrorRate, exp_alerts: [] }
+
+  - name: disk almost full
+    interval: 1m
+    input_series:
+      - series: 'node_filesystem_avail_bytes{job="host", device="sda", fstype="ext4", mountpoint="/"}'
+        values: '10x20'
+      - series: 'node_filesystem_size_bytes{job="host", device="sda", fstype="ext4", mountpoint="/"}'
+        values: '100x20'
+    promql_expr_test:
+      - expr: count(ALERTS{alertname="DiskNearlyFull", alertstate="firing"})
+        eval_time: 10m
+        exp_samples: [{ labels: '{}', value: 1 }]

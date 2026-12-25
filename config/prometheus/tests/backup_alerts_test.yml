@@ -1,0 +1,26 @@
+# Backup alerts look at many hours, so they get their own file with bigger
+# steps. With 15 second steps this one test took over a minute.
+rule_files:
+  - ../alerts.yml
+evaluation_interval: 5m
+
+tests:
+  - name: last backup was at hour 0, or there never was one
+    interval: 1m
+    input_series:
+      - series: 'fleetops_backup_last_success_timestamp_seconds{job="host"}'
+        values: '0x1700'
+    promql_expr_test:
+      - expr: count(ALERTS{alertname="BackupTooOld", alertstate="firing"})
+        eval_time: 25h
+        exp_samples: []
+      - expr: count(ALERTS{alertname="BackupTooOld", alertstate="firing"})
+        eval_time: 27h
+        exp_samples: [{ labels: '{}', value: 1 }]
+  - name: no backup at all
+    interval: 10m
+    input_series: []
+    promql_expr_test:
+      - expr: count(ALERTS{alertname="BackupMissing", alertstate="firing"})
+        eval_time: 2h
+        exp_samples: [{ labels: '{}', value: 1 }]

@@ -1,0 +1,12 @@
+# Alerts are shown on the Alertmanager page and in Grafana. Nothing is sent.
+route:
+  receiver: ui-only
+  group_by: [alertname]
+
+receivers:
+  - name: ui-only
+
+inhibit_rules:
+  # When the database is down the site is down too. Report the cause only.
+  - source_matchers: [alertname="DatabaseDown"]
+    target_matchers: [alertname="SiteDown"]
