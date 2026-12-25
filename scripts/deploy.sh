@@ -73,6 +73,14 @@ go_back() {
     exit 1
 }
 
+# A release takes the site down on purpose. Do not wake anyone for that. The
+# silence ends by itself, so a site that stays down is still reported.
+mute_site_alert() {
+    dc exec -T alertmanager amtool --alertmanager.url=http://localhost:9093 silence add \
+        alertname=SiteDown --duration=10m --author=deploy --comment="release $new" \
+        </dev/null >/dev/null 2>&1 || log "Note: could not mute the SiteDown alert."
+}
+
 docker image inspect "$new" >/dev/null 2>&1 || docker pull "$new" ||
     fail "image $new was not found. Nothing was changed."
 
@@ -86,6 +94,7 @@ if ! has_fleetops; then
 else
     [ -n "$old" ] || fail "state/current-image is missing, so there is no way back. Write the name of the running image into it first."
     trap '[ "$changing" = 0 ] || go_back' INT TERM
+    mute_site_alert
     dc stop odoo
     if ! backup="$(APP_IMAGE="$old" ./scripts/backup.sh --label pre-deploy)"; then
         APP_IMAGE="$old" dc up -d odoo
