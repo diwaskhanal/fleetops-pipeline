@@ -30,7 +30,7 @@ trap cleanup EXIT
 docker build -q -t fleetops-e2e:server - >/dev/null <<'DOCKER'
 FROM alpine:3.23
 RUN apk add --no-cache openssh bash docker-cli docker-cli-compose coreutils findutils tar openssl curl \
- && ssh-keygen -A && passwd -u root && mkdir -p /root/.ssh
+ && ssh-keygen -A && mkdir -p /root/.ssh
 CMD ["/usr/sbin/sshd", "-D", "-e", "-o", "PasswordAuthentication=no"]
 DOCKER
 docker run -d --name "$name" -p 127.0.0.1:2222:22 \
