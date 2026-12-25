@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# Stands in for docker in the unit tests. Writes down every call and gives
+# simple answers. Behaviour depends on the image name and on files in $FAKE:
+#   image "...bad-update"  the database update fails
+#   image "...bad-site"    the site does not answer
+#   $FAKE/installed        FleetOps is already in the database
+#   $FAKE/backup-fails     pg_dump fails
+#   $FAKE/restore-fails    pg_restore fails
+echo "${APP_IMAGE:-none} | $*" | tr '\n' ' ' >>"$FAKE/calls"
+echo >>"$FAKE/calls"
+
+case "$*" in
+    'image inspect missing'* | 'pull missing'*) exit 1 ;;
+    *pg_dump*) [ ! -f "$FAKE/backup-fails" ] || exit 1; echo dump ;;
+    *'pg_restore --list'*) cat >/dev/null; echo '1; 0 1 TABLE DATA public fleetops_shipment odoo' ;;
+    *pg_restore*) cat >/dev/null; [ ! -f "$FAKE/restore-fails" ] || exit 1 ;;
+    *'SELECT state FROM ir_module_module'*) [ ! -f "$FAKE/installed" ] || echo installed ;;
+    *'tar -czf'*) mkdir -p "$FAKE/files"; tar -czf - -C "$FAKE/files" . ;;
+    *'tar -xzf'*) cat >/dev/null ;;
+    *'odoo shell'*) cat >/dev/null; echo FIRST_INSTALL_OK ;;
+    *'-u fleetops'*) case "$APP_IMAGE" in *bad-update) exit 1 ;; esac ;;
+    *'-i fleetops'*) touch "$FAKE/installed" ;;
+    *'exec -T odoo curl'*)
+        case "$APP_IMAGE" in *bad-site) exit 22 ;; esac
+        case "$*" in
+            */web/health*) echo '{"status": "pass"}' ;;
+            */web/login*) echo '<input name="login">' ;;
+            */fleet/driver*) echo '303 http://caddy:8081/web/login?redirect=x' ;;
+            */web/database*) echo 404 ;;
+        esac ;;
+    *'exec -T db psql'*) [ -t 0 ] || cat >>"$FAKE/calls" ;;
+esac
+exit 0
