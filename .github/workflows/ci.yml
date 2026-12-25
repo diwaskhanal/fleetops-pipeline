@@ -1,0 +1,121 @@
+# Runs on every change: check the files, test the scripts, then build the
+# FleetOps image, test it, scan it and (on main only) publish it.
+#
+# Settings, under Settings > Secrets and variables > Actions:
+#   variable FLEETOPS_REPO        owner/name of the FleetOps repository.
+#                                 Until this is set the image job is skipped.
+#   variable FLEETOPS_REF         branch, tag or commit (default: main)
+#   variable FLEETOPS_ADDON_PATH  default: custom_addons/fleetops
+#   secret   FLEETOPS_TOKEN       only for a private FleetOps repository:
+#                                 a token that can read that repository
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      fleetops_ref:
+        description: FleetOps branch, tag or commit (empty = the saved setting)
+        default: ""
+  schedule:
+    # Every Monday, so new security holes show up without a code change.
+    - cron: "17 4 * * 1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: ./scripts/lint.sh
+
+  script-tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: ./scripts/test-scripts.sh
+
+  image:
+    needs: [lint, script-tests]
+    if: vars.FLEETOPS_REPO != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Get the FleetOps source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ vars.FLEETOPS_REPO }}
+          ref: ${{ inputs.fleetops_ref || vars.FLEETOPS_REF || 'main' }}
+          token: ${{ secrets.FLEETOPS_TOKEN || github.token }}
+          path: .source/fleetops
+          persist-credentials: false
+
+      - name: Check the FleetOps source
+        env:
+          FLEETOPS_ADDON_PATH: ${{ vars.FLEETOPS_ADDON_PATH }}
+        run: ./scripts/lint-addon.sh
+
+      - name: Build
+        id: build
+        env:
+          FLEETOPS_ADDON_PATH: ${{ vars.FLEETOPS_ADDON_PATH }}
+        run: |
+          # Registry names must be in small letters.
+          image="$(./scripts/build.sh "ghcr.io/${GITHUB_REPOSITORY,,}")"
+          echo "image=$image" >>"$GITHUB_OUTPUT"
+
+      - name: Run the FleetOps tests
+        env:
+          IMAGE: ${{ steps.build.outputs.image }}
+        run: ./scripts/test-addon.sh "$IMAGE"
+
+      - name: Scan for known security holes
+        env:
+          IMAGE: ${{ steps.build.outputs.image }}
+        run: ./scripts/scan.sh "$IMAGE"
+
+      - name: Keep the reports
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: reports
+          path: reports/
+          if-no-files-found: ignore
+          retention-days: 14
+
+      # The image that is published is the one that was tested, not a rebuild.
+      - name: Publish
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        env:
+          IMAGE: ${{ steps.build.outputs.image }}
+          TOKEN: ${{ github.token }}
+        run: |
+          echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker push "$IMAGE"
+          docker logout ghcr.io
+          {
+            echo "Published: $IMAGE"
+            echo
+            echo "To release it, run the Deploy workflow with this name."
+          } >>"$GITHUB_STEP_SUMMARY"

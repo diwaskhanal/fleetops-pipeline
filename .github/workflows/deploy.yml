@@ -1,0 +1,61 @@
+# Puts a published image on the server. Started by hand only, and switched off
+# until the variable DEPLOY_ENABLED is "true".
+#
+# Before switching it on, create an environment called "production" with:
+#   variable DEPLOY_ENABLED    true   (this one as a repository variable)
+#   variable DEPLOY_HOST       server name
+#   variable DEPLOY_USER       user on the server that may use Docker
+#   variable DEPLOY_DIR        folder on the server, default /opt/fleetops
+#   secret   DEPLOY_SSH_KEY    private key for that user
+#   secret   DEPLOY_KNOWN_HOSTS  output of: ssh-keyscan SERVER (check it!)
+name: Deploy
+
+on:
+  workflow_dispatch:
+    inputs:
+      image:
+        description: Full image name from a CI run, for example ghcr.io/me/repo:abc-def
+        required: true
+
+permissions:
+  contents: read
+  packages: read
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: vars.DEPLOY_ENABLED == 'true' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    environment: production
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up SSH
+        env:
+          SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          umask 077
+          mkdir -p ~/.ssh
+          printf '%s\n' "$SSH_KEY" >~/.ssh/id_deploy
+          printf '%s\n' "$KNOWN_HOSTS" >~/.ssh/known_hosts
+
+      - name: Release, with health check and automatic rollback
+        env:
+          DEPLOY_HOST: ${{ vars.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ vars.DEPLOY_USER }}
+          DEPLOY_DIR: ${{ vars.DEPLOY_DIR }}
+          REGISTRY_USER: ${{ github.actor }}
+          REGISTRY_TOKEN: ${{ github.token }}
+          IMAGE: ${{ inputs.image }}
+        run: SSH_KEY_FILE=~/.ssh/id_deploy ./scripts/remote-deploy.sh "$IMAGE"
+
+      - name: Remove the key
+        if: always()
+        run: rm -f ~/.ssh/id_deploy
