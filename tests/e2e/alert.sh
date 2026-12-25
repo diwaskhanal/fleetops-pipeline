@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Real test: stop the database, see the alert arrive in Alertmanager, start the
-# database, see the alert go away. Takes about 3 minutes, because the alert
-# waits a minute on purpose.
+# database, see the alert go away. Takes 2 to 6 minutes, because alerts
+# wait on purpose before they fire and before they clear.
 set -euo pipefail
 . "$(dirname "$0")/common.sh"
 
