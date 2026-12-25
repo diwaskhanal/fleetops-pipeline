@@ -5,9 +5,11 @@ updates:
   - package-ecosystem: docker
     directory: /docker
     schedule: { interval: weekly }
+    cooldown: { default-days: 7 } # let others find bad releases first
   - package-ecosystem: docker-compose
     directory: /
     schedule: { interval: weekly }
+    cooldown: { default-days: 7 } # let others find bad releases first
     ignore:
       # Moving to a new PostgreSQL major version needs a data migration.
       - dependency-name: postgres
@@ -15,3 +17,4 @@ updates:
   - package-ecosystem: github-actions
     directory: /
     schedule: { interval: weekly }
+    cooldown: { default-days: 7 } # let others find bad releases first
