@@ -1,0 +1,218 @@
+# FleetOps stack. Start it with ./scripts/deploy.sh, which picks the image
+# version and checks the result. Settings and passwords come from .env.
+name: fleetops-pipeline
+
+x-common: &common
+  restart: unless-stopped
+  security_opt:
+    - no-new-privileges:true
+  logging:
+    driver: json-file
+    options:
+      max-size: 10m
+      max-file: "3"
+
+services:
+  # ---------- Application ----------
+  caddy:
+    <<: *common
+    image: caddy:2.11.9-alpine
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:?set SITE_ADDRESS in .env}
+    ports:
+      - "${PUBLIC_BIND:-127.0.0.1}:${HTTP_PORT:-8088}:80"
+      - "${PUBLIC_BIND:-127.0.0.1}:${HTTPS_PORT:-8443}:443"
+    volumes:
+      - ./config/caddy:/etc/caddy:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    networks: [edge, monitoring]
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    mem_limit: 128m
+    healthcheck:
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:2020/healthz"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  odoo:
+    <<: *common
+    image: ${APP_IMAGE:?run ./scripts/deploy.sh instead of docker compose up}
+    command: ["odoo", "--workers=${ODOO_WORKERS:-2}"]
+    environment:
+      PGHOST: db
+      PGPORT: "5432"
+      PGUSER: odoo
+      DB_PASSWORD_FILE: /run/secrets/odoo_db_password
+    secrets: [odoo_db_password]
+    volumes:
+      - odoo-data:/var/lib/odoo
+    # The official image declares this path as a volume. Without the tmpfs,
+    # Docker would create a nameless volume for it every time.
+    tmpfs: [/mnt/extra-addons]
+    networks: [edge, data]
+    depends_on:
+      db:
+        condition: service_healthy
+    cap_drop: [ALL]
+    mem_limit: 1536m
+
+  db:
+    <<: *common
+    image: postgres:15.20
+    environment:
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+    secrets: [postgres_password, odoo_db_password, monitoring_db_password]
+    volumes:
+      - db-data:/var/lib/postgresql/data
+      - ./config/postgres/init:/docker-entrypoint-initdb.d:ro
+    networks: [data]
+    shm_size: 128m
+    mem_limit: 768m
+    healthcheck:
+      # -h 127.0.0.1: the first-start helper server only listens on a socket,
+      # so this stays "unhealthy" until the real server is up.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  # ---------- Monitoring ----------
+  prometheus:
+    <<: *common
+    image: prom/prometheus:v3.17.0
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=15d
+      - --storage.tsdb.retention.size=2GB
+    volumes:
+      - ./config/prometheus:/etc/prometheus:ro
+      - prometheus-data:/prometheus
+    ports: ["127.0.0.1:${PROMETHEUS_PORT:-9390}:9090"]
+    networks: [monitoring]
+    cap_drop: [ALL]
+    mem_limit: 384m
+
+  alertmanager:
+    <<: *common
+    image: prom/alertmanager:v0.35.1
+    command:
+      - --config.file=/etc/alertmanager/${ALERTMANAGER_CONFIG:-ui-only.yml}
+      - --storage.path=/alertmanager
+    secrets: [alert_webhook_url]
+    volumes:
+      - ./config/alertmanager:/etc/alertmanager:ro
+      - alertmanager-data:/alertmanager
+    ports: ["127.0.0.1:${ALERTMANAGER_PORT:-9393}:9093"]
+    networks: [monitoring]
+    cap_drop: [ALL]
+    mem_limit: 128m
+
+  grafana:
+    <<: *common
+    image: grafana/grafana:13.3
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD__FILE: /run/secrets/grafana_admin_password
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_PLUGINS_PREINSTALL_DISABLED: "true"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/fleetops-dashboards/fleetops.json
+    secrets: [grafana_admin_password]
+    volumes:
+      - ./config/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./config/grafana/dashboards:/etc/fleetops-dashboards:ro
+      - grafana-data:/var/lib/grafana
+    ports: ["127.0.0.1:${GRAFANA_PORT:-3300}:3000"]
+    networks: [monitoring]
+    cap_drop: [ALL]
+    mem_limit: 384m
+
+  # Opens the site from outside Odoo, the way a visitor would.
+  blackbox-exporter:
+    <<: *common
+    image: prom/blackbox-exporter:v0.30.0
+    command: ["--config.file=/etc/blackbox/blackbox.yml"]
+    volumes: ["./config/blackbox:/etc/blackbox:ro"]
+    networks: [monitoring]
+    cap_drop: [ALL]
+    mem_limit: 64m
+
+  postgres-exporter:
+    <<: *common
+    image: prometheuscommunity/postgres-exporter:v0.21.1
+    environment:
+      DATA_SOURCE_URI: db:5432/fleet_ops?sslmode=disable
+      DATA_SOURCE_USER: monitoring
+      DATA_SOURCE_PASS_FILE: /run/secrets/monitoring_db_password
+    secrets: [monitoring_db_password]
+    networks: [data, monitoring]
+    cap_drop: [ALL]
+    mem_limit: 64m
+
+  # Host numbers: disk, memory, CPU. Also reads the backup age from state/.
+  node-exporter:
+    <<: *common
+    image: prom/node-exporter:v1.13.1
+    command:
+      - --path.rootfs=/host
+      - --collector.textfile.directory=/textfile
+      - --collector.filesystem.mount-points-exclude=^/(dev|proc|sys|run|var/lib/docker/.+|var/lib/containerd/.+)($|/)
+    pid: host
+    volumes:
+      - /:/host:ro
+      - ./state/metrics:/textfile:ro
+    networks: [monitoring]
+    cap_drop: [ALL]
+    mem_limit: 64m
+
+  # Numbers per container. Needs broad read access to the host to work.
+  cadvisor:
+    <<: *common
+    image: ghcr.io/google/cadvisor:v0.61.1
+    command:
+      - --docker_only=true
+      - --housekeeping_interval=15s
+      - --store_container_labels=false
+      # Memory, CPU and network are enough. Measuring disk use per container is slow.
+      - --disable_metrics=advtcp,cpu_topology,cpuset,disk,diskIO,hugetlb,memory_numa,percpu,process,referenced_memory,resctrl,sched,tcp,udp
+      - --whitelisted_container_labels=com.docker.compose.project,com.docker.compose.service
+    privileged: true
+    devices: [/dev/kmsg]
+    volumes:
+      - /:/rootfs:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - /sys:/sys:ro
+      - /var/lib/docker/:/var/lib/docker:ro
+    networks: [monitoring]
+    mem_limit: 256m
+
+networks:
+  edge:
+  data:
+    internal: true # no way in or out, containers only
+  monitoring:
+
+volumes:
+  caddy-data:
+  caddy-config:
+  odoo-data:
+  db-data:
+  prometheus-data:
+  alertmanager-data:
+  grafana-data:
+
+secrets:
+  postgres_password:
+    environment: POSTGRES_PASSWORD
+  odoo_db_password:
+    environment: ODOO_DB_PASSWORD
+  monitoring_db_password:
+    environment: MONITORING_DB_PASSWORD
+  grafana_admin_password:
+    environment: GRAFANA_ADMIN_PASSWORD
+  alert_webhook_url:
+    environment: ALERT_WEBHOOK_URL

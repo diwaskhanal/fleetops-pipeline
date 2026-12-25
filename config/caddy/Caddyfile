@@ -1,0 +1,68 @@
+{
+	metrics
+	# Names make it possible to tell visitors from our own checks in metrics.
+	servers :80 {
+		name public_http
+	}
+	servers :443 {
+		name public_https
+	}
+	servers :8081 {
+		name internal
+	}
+	servers :2020 {
+		name metrics
+	}
+}
+
+(fleetops) {
+	encode gzip
+	request_body {
+		max_size 50MB
+	}
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		Permissions-Policy "camera=(self), geolocation=(self)"
+		-Server
+	}
+
+	# Odoo's page for creating, copying and deleting databases stays closed.
+	@database_manager path /web/database /web/database/*
+	respond @database_manager 404
+
+	@websocket path /websocket /websocket/*
+	reverse_proxy @websocket odoo:8072
+	reverse_proxy odoo:8069
+
+	# Shown while Odoo is stopped, for example during a release.
+	handle_errors 502 503 504 {
+		root * /etc/caddy
+		rewrite * /maintenance.html
+		header Retry-After 30
+		header Cache-Control no-store
+		file_server {
+			status {err.status_code}
+		}
+	}
+}
+
+# The public site.
+{$SITE_ADDRESS} {
+	import fleetops
+	log {
+		output stdout
+	}
+}
+
+# The same site for health checks. Not published outside Docker.
+http://:8081 {
+	import fleetops
+}
+
+# Numbers for Prometheus. Not published outside Docker.
+http://:2020 {
+	metrics /metrics
+	respond /healthz 200
+}
