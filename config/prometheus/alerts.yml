@@ -90,3 +90,12 @@ groups:
         labels: { severity: warning }
         annotations:
           summary: Prometheus cannot read "{{ $labels.job }}"
+
+      # cAdvisor can be "up" and still see no containers, so check the numbers.
+      - alert: ContainerNumbersMissing
+        expr: absent(container_memory_working_set_bytes{container_label_com_docker_compose_service="odoo"})
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: There are no numbers for the odoo container
+          action: Is odoo running? If it is, look at the cadvisor logs.

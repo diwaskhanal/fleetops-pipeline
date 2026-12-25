@@ -129,7 +129,7 @@ services:
     ports: ["127.0.0.1:${GRAFANA_PORT:-3300}:3000"]
     networks: [monitoring]
     cap_drop: [ALL]
-    mem_limit: 384m
+    mem_limit: 512m
 
   # Opens the site from outside Odoo, the way a visitor would.
   blackbox-exporter:
@@ -184,7 +184,10 @@ services:
     devices: [/dev/kmsg]
     volumes:
       - /:/rootfs:ro
+      # Both are needed. Without the second one cAdvisor still says "healthy",
+      # but reports no containers at all.
       - /var/run/docker.sock:/var/run/docker.sock:ro
+      - /run/containerd:/run/containerd:ro
       - /sys:/sys:ro
       - /var/lib/docker/:/var/lib/docker:ro
     networks: [monitoring]

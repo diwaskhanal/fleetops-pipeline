@@ -20,7 +20,10 @@ tests:
         values: '50x120'
       - series: 'node_filesystem_size_bytes{job="host", device="sda", fstype="ext4", mountpoint="/"}'
         values: '100x120'
+      - series: 'container_memory_working_set_bytes{container_label_com_docker_compose_service="odoo"}'
+        values: '1x120'
     alert_rule_test:
+      - { eval_time: 100m, alertname: ContainerNumbersMissing, exp_alerts: [] }
       - { eval_time: 100m, alertname: SiteDown, exp_alerts: [] }
       - { eval_time: 100m, alertname: DatabaseDown, exp_alerts: [] }
       - { eval_time: 100m, alertname: HighErrorRate, exp_alerts: [] }
@@ -86,4 +89,14 @@ tests:
     promql_expr_test:
       - expr: count(ALERTS{alertname="DiskNearlyFull", alertstate="firing"})
         eval_time: 10m
+        exp_samples: [{ labels: '{}', value: 1 }]
+
+  - name: cAdvisor is up but reports no containers
+    interval: 1m
+    input_series:
+      - series: 'container_memory_working_set_bytes{id="/"}'
+        values: '1x20'
+    promql_expr_test:
+      - expr: count(ALERTS{alertname="ContainerNumbersMissing", alertstate="firing"})
+        eval_time: 15m
         exp_samples: [{ labels: '{}', value: 1 }]
