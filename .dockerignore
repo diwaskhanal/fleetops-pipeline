@@ -1,0 +1,13 @@
+# Send only what the image needs. Secrets, backups and git history stay out.
+*
+!docker
+!config/odoo
+!.source
+.source/**/.git
+.source/**/.claude
+**/__pycache__
+**/*.pyc
+**/*.bak
+**/*.bak[0-9]
+**/.DS_Store
+**/.env*

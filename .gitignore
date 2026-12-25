@@ -1,0 +1,14 @@
+# Secrets and local settings
+.env
+.env.*
+!.env.example
+
+# FleetOps source, fetched by scripts/fetch-source.sh
+.source/
+
+# Written while running: current release, metrics, logs, backups
+state/
+backups/
+reports/
+
+.DS_Store
