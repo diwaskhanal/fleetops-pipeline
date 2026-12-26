@@ -1,6 +1,6 @@
 # FleetOps image: official Odoo 19 plus the FleetOps addon and its settings.
 # The digest fixes the exact base image. Dependabot proposes newer ones.
-FROM odoo:19.0-20261215@sha256:0b0bac1f55c6d36fbad228601eba490ba7ac819d8e08eb8c25221675ebc10de7
+FROM odoo:20.0-20261215@sha256:6db78f0b6876775dca62bd693b847e589b0c6b9c49ff5dea3a805c0f614d0655
 
 ARG ADDON_PATH=custom_addons/fleetops
 ARG ADDON_REVISION=unknown
