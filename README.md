@@ -7,7 +7,7 @@ repository. This one takes a version of it and runs it safely.
 What it does:
 
 - **Builds** one image with Odoo, FleetOps and its settings inside.
-- **Tests** that exact image: 15 FleetOps tests on a fresh database, then a scan for known security holes.
+- **Tests** that exact image: all 202 FleetOps tests on a fresh database, then a scan for known security holes.
 - **Releases** with a backup first, a check after, and an automatic way back when the new version does not work.
 - **Watches** the site, database, server and backups, with a dashboard and alerts.
 - **Backs up** the data, and proves the backups work by restoring them.

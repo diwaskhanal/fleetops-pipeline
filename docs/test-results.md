@@ -1,14 +1,16 @@
 # What was tested
 
-Run on 25 December 2026 on a Mac with an ARM processor and Docker Desktop, with
-FleetOps commit `7ebf284`. Each line can be repeated with the command shown.
+Run on 25 and 26 December 2026 on a Mac with an ARM processor and Docker Desktop.
+Each line can be repeated with the command shown. On 26 December, with FleetOps
+commit `8b7b035`: the first start, the FleetOps tests, the bad releases and the scan.
+The others used the older commit `7ebf284`.
 
 ## Proven on the real running stack
 
 | What | Result | Command |
 |---|---|---|
 | Fresh start from nothing | Site answered after about 95 seconds | `make up` |
-| FleetOps tests in the release image | 15 tests, 0 failed | `make test-addon` |
+| FleetOps tests in the release image | 202 tests, 0 failed | `make test-addon` |
 | Prometheus | All 9 targets up | Prometheus page, Status > Targets |
 | Dashboard | Every panel had data | Grafana |
 | Alert on purpose: database stopped | DatabaseDown fired after 87 seconds, and cleared after the database came back. SiteDown was hidden behind it, as intended | `tests/e2e/alert.sh` |
@@ -21,6 +23,13 @@ FleetOps commit `7ebf284`. Each line can be repeated with the command shown.
 | Release over SSH, and HTTPS | An empty pretend server got a first and a second release. HTTPS worked, and HTTP sent visitors to it | `tests/e2e/remote-deploy.sh` |
 | Security scan | 0 critical, 2 high, 0 passwords in the image | `make scan` |
 | Release time | 49 seconds, almost all of it with the site offline | `scripts/deploy.sh` |
+
+## Proven on GitHub
+
+- On every push: the file checks, the script tests, the image for Intel/AMD, all
+  202 FleetOps tests on that image, and the security scan.
+- From `main`, the tested image is published to GitHub's registry.
+- Dependabot proposes updates. Its jump to Odoo 20 was refused: FleetOps is made for 19.
 
 ## Proven without the stack
 
@@ -35,13 +44,13 @@ FleetOps commit `7ebf284`. Each line can be repeated with the command shown.
 
 These need GitHub, a real server or a real domain:
 
-- The GitHub workflows have never run on GitHub. The scripts they call have run here.
-- Publishing to GitHub's registry, and a server downloading the image from it.
+- A server downloading the image from GitHub's registry.
 - The Deploy workflow with real secrets. The script it calls was tested against
   a container that played the server, on the same Docker as this computer.
 - A public HTTPS certificate. Local HTTPS used a certificate signed by Caddy itself.
-- An image for Intel/AMD servers. GitHub builds that kind; here it was ARM.
-- Discord itself, and Dependabot.
+- A release of the Intel/AMD image. GitHub builds and tests it, but releases were
+  only done with the ARM one.
+- Discord itself.
 - Use by many people at once. No load test was done.
 
 ## Problems found and fixed while testing and reviewing
@@ -50,4 +59,7 @@ These need GitHub, a real server or a real domain:
   reach containerd. Only the dashboard picture showed it. There is now an alert for it.
 - An update that was cut off half way could be mistaken for a first install.
   Now it is treated as a site with real data.
+- The FleetOps tests used another database name than the live site. The image
+  refused it, so 84 page tests failed on the first run on GitHub. They now use the
+  live name, in a throwaway database.
 - Every planned release set off the SiteDown alert. Releases now mute it.
