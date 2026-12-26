@@ -57,8 +57,8 @@ git clone <this repository> && cd fleetops-pipeline
 make up                # gets FleetOps, builds it, starts everything
 ```
 
-FleetOps is expected in `../fleetops-dev`. If yours is somewhere else, change
-`FLEETOPS_REPO` in `.env` before `make up`.
+FleetOps itself comes from [its own repository](https://github.com/diwaskhanal/fleetops). To use your own copy, a
+folder or a Git address, change `FLEETOPS_REPO` in `.env` before `make up`.
 
 The first start takes a few minutes. Then open:
 
