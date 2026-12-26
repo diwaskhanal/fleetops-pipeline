@@ -30,10 +30,13 @@ for _ in $(seq 60); do
 done
 
 log "Running the FleetOps tests. The full log goes to $report"
+# Same database name as the live site: the settings in the image refuse any other
+# name, and then every test that opens a page gets "not found".
+# payment_demo is for tests that pretend to pay. The live site does not get it.
 code=0
 docker run --rm --name "$name-odoo" --network "$name" \
     -e PGHOST="$name-db" -e PGPORT=5432 -e PGUSER=odoo -e PGPASSWORD="$password" \
-    "$image" odoo --workers=0 -d fleetops_test -i fleetops \
+    "$image" odoo --workers=0 -d "$LIVE_DB" -i fleetops,payment_demo \
     --test-tags /fleetops --stop-after-init >"$report" 2>&1 </dev/null || code=$?
 
 grep -E '(FAIL|ERROR): |tests? in .*s, |failed, .* error\(s\) of' "$report" || true
