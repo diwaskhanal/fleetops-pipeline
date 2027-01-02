@@ -112,7 +112,7 @@ services:
 
   grafana:
     <<: *common
-    image: grafana/grafana:13.3
+    image: grafana/grafana:13.4
     environment:
       GF_SECURITY_ADMIN_PASSWORD__FILE: /run/secrets/grafana_admin_password
       GF_USERS_ALLOW_SIGN_UP: "false"
